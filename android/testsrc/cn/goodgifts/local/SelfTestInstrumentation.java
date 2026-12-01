@@ -63,6 +63,20 @@ public final class SelfTestInstrumentation extends Instrumentation {
         sixDigitFlow.sendSms("13900000000");
         sixDigitFlow.login("13900000000", "012345");
         check(sixDigitFlow.authenticated() && "012345".equals(sixDigitFlow.submittedPin), "six-digit SMS code preserves leading zero");
+        FlowClient tokenRetry = new FlowClient(p); tokenRetry.failOnceAt = StarbucksClient.TOKEN;
+        tokenRetry.sendSms("13900000000");
+        try { tokenRetry.login("13900000000", "1234"); throw new Exception("expected token exchange failure"); }
+        catch (ApiException expected) { check("换取登录令牌".equals(expected.step) && !tokenRetry.authenticated(), "token error identifies the incomplete step"); }
+        tokenRetry.login("13900000000", "1234");
+        check(tokenRetry.authenticated() && tokenRetry.calls.equals(Arrays.asList(StarbucksClient.SMS, StarbucksClient.LOGIN,
+            StarbucksClient.TOKEN, StarbucksClient.TOKEN, StarbucksClient.ACCOUNT)), "token retry skips consumed SMS verification");
+        FlowClient profileRetry = new FlowClient(p); profileRetry.failOnceAt = StarbucksClient.ACCOUNT;
+        profileRetry.sendSms("13900000000");
+        try { profileRetry.login("13900000000", "1234"); throw new Exception("expected profile failure"); }
+        catch (ApiException expected) { check("读取账号资料".equals(expected.step) && !profileRetry.authenticated(), "profile error keeps the account unconfirmed"); }
+        profileRetry.login("13900000000", "1234");
+        check(profileRetry.authenticated() && profileRetry.calls.equals(Arrays.asList(StarbucksClient.SMS, StarbucksClient.LOGIN,
+            StarbucksClient.TOKEN, StarbucksClient.ACCOUNT, StarbucksClient.ACCOUNT)), "profile retry reuses the acquired token");
         check(StarbucksClient.gatewayError(StarbucksClient.SMS, 469).getMessage().equals("发送短信验证码失败（HTTP 469）。"), "gateway error identifies SMS dispatch");
         check(StarbucksClient.gatewayError(StarbucksClient.LOGIN, 469).getMessage().equals("提交短信验证码失败（HTTP 469）。"), "gateway error identifies OTP submission");
         check(CouponImages.matches(Protocol.object("title", "8元电子代金券"), "8") && !CouponImages.matches(Protocol.object("title", "80元券"), "8"), "exact denomination");
@@ -124,14 +138,19 @@ public final class SelfTestInstrumentation extends Instrumentation {
     static final class FlowClient extends StarbucksClient {
         final List<String> calls = new ArrayList<>();
         String submittedPin;
+        String failOnceAt;
+        int verifications;
         FlowClient(Protocol p) { super(p, "0123456789abcdef0123456789abcdef"); }
         @Override JSONObject request(String path, JSONObject body, boolean form, Map<String,String> extra) throws Exception {
             calls.add(path);
+            if (path.equals(failOnceAt)) { failOnceAt = null; throw new ApiException("合成传输故障", "starbucks_unreachable"); }
             if (path.equals(SMS)) {
+                verifications = 0;
                 cookies.getCookieStore().add(java.net.URI.create(HOST), new java.net.HttpCookie("test_session", "fixture"));
                 return Protocol.object("code", 200, "data", new JSONObject());
             }
             if (path.equals(LOGIN)) {
+                if (++verifications > 1) throw new ApiException("CRM_ADAPTER:Wrong captcha.", "starbucks_api_error");
                 if (!form || !"PIN_CODE".equals(extra.get("loginType"))) throw new Exception("login contract");
                 if (cookies.getCookieStore().getCookies().isEmpty()) throw new Exception("SMS session cookie lost before submitting code");
                 submittedPin = body.getString("pin");

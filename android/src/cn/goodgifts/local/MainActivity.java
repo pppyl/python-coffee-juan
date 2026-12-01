@@ -79,7 +79,9 @@ public final class MainActivity extends Activity {
                 } catch (Exception error) {
                     response = new JSONObject();
                     try { response.put("ok", false).put("error", error instanceof ApiException ? ((ApiException) error).code : "operation_failed")
-                        .put("message", error instanceof ApiException ? error.getMessage() : "操作失败，请检查网络或重新获取好礼券。"); } catch (Exception ignored) {}
+                        .put("message", error instanceof ApiException ? error.getMessage() : "操作失败，请检查网络或重新获取好礼券。");
+                        if (error instanceof ApiException && !((ApiException) error).step.isEmpty()) response.put("step", ((ApiException) error).step);
+                    } catch (Exception ignored) {}
                 }
                 final String result = response.toString();
                 runOnUiThread(() -> { if (!isFinishing() && web != null) web.evaluateJavascript("window.receiveNativeResult(" + JSONObject.quote(id) + "," + JSONObject.quote(result) + ");", null); });

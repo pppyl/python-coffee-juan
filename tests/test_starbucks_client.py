@@ -83,6 +83,89 @@ class StarbucksClientTests(unittest.TestCase):
         self.assertFalse(self.provider.authenticated())
         self.assertIsNone(self.provider.access_token)
 
+    def test_token_exchange_retry_does_not_resubmit_consumed_sms_code(self):
+        self.send()
+        self.transport.request.reset_mock()
+        self.transport.request.side_effect = [
+            response({"code": 200, "data": {"token": "TEST-ONLY-CODE"}}),
+            response({}, status=469),
+            response({"code": 200, "data": {"access_token": "TEST-ONLY-ACCESS"}}),
+            response({"code": "200", "data": {"extra": {}}}),
+        ]
+        with self.assertRaises(ProviderError) as caught:
+            self.provider.login(PHONE, "1234")
+        self.assertEqual(caught.exception.details["step"], "换取登录令牌")
+        self.assertFalse(self.provider.authenticated())
+        self.provider.login(PHONE, "1234")
+        self.assertEqual([call.args[1] for call in self.transport.request.call_args_list],
+                         [BFF_HOST + path for path in (LOGIN_PATH, TOKEN_PATH, TOKEN_PATH, ACCOUNT_PATH)])
+        self.assertTrue(self.provider.authenticated())
+
+    def test_profile_retry_reuses_token_without_consuming_sms_again(self):
+        self.send()
+        self.transport.request.reset_mock()
+        self.transport.request.side_effect = [
+            response({"code": 200, "data": {"token": "TEST-ONLY-CODE"}}),
+            response({"code": 200, "data": {"access_token": "TEST-ONLY-ACCESS"}}),
+            requests.Timeout(),
+            response({"code": "200", "data": {"extra": {}}}),
+        ]
+        with self.assertRaises(ProviderError) as caught:
+            self.provider.login(PHONE, "1234")
+        self.assertEqual(caught.exception.details["step"], "读取账号资料")
+        self.assertIsNone(self.provider.access_token)
+        self.assertFalse(self.provider.authenticated())
+        self.provider.login(PHONE, "1234")
+        self.assertEqual([call.args[1] for call in self.transport.request.call_args_list],
+                         [BFF_HOST + path for path in (LOGIN_PATH, TOKEN_PATH, ACCOUNT_PATH, ACCOUNT_PATH)])
+        self.assertEqual(self.transport.request.call_args.kwargs["headers"]["Authorization"], "Bearer TEST-ONLY-ACCESS")
+        self.assertTrue(self.provider.authenticated())
+
+    def test_new_sms_discards_previous_verified_login_progress(self):
+        self.send()
+        self.transport.request.side_effect = [
+            response({"code": 200, "data": {"token": "TEST-ONLY-OLD-CODE"}}),
+            response({}, status=469),
+        ]
+        with self.assertRaises(ProviderError):
+            self.provider.login(PHONE, "1234")
+        self.transport.request.side_effect = None
+        self.send()
+        self.transport.request.reset_mock()
+        self.transport.request.side_effect = [
+            response({"code": 200, "data": {"token": "TEST-ONLY-NEW-CODE"}}),
+            response({"code": 200, "data": {"access_token": "TEST-ONLY-ACCESS"}}),
+            response({"code": "200", "data": {"extra": {}}}),
+        ]
+        self.provider.login(PHONE, "5678")
+        self.assertEqual(self.transport.request.call_args_list[0].args[1], BFF_HOST + LOGIN_PATH)
+        self.assertEqual(json.loads(self.transport.request.call_args_list[1].kwargs["data"])["code"], "TEST-ONLY-NEW-CODE")
+
+    def test_rejected_sms_code_reports_verification_step(self):
+        self.send()
+        self.transport.request.return_value = response({"code": 400, "message": "CRM_ADAPTER:Wrong captcha."})
+        with self.assertRaises(ProviderError) as caught:
+            self.provider.login(PHONE, "1234")
+        self.assertEqual(caught.exception.details["step"], "提交短信验证码")
+        self.assertEqual(caught.exception.message, "提交短信验证码失败：CRM_ADAPTER:Wrong captcha.")
+        self.assertIsNone(self.provider._authorization_code)
+
+    def test_explicit_token_auth_rejection_requires_new_sms(self):
+        self.send()
+        self.transport.request.side_effect = [
+            response({"code": 200, "data": {"token": "TEST-ONLY-CODE"}}),
+            response({}, status=401),
+        ]
+        with self.assertRaises(ProviderError) as caught:
+            self.provider.login(PHONE, "1234")
+        self.assertEqual(caught.exception.code, "starbucks_auth_required")
+        self.assertIsNone(self.provider.sent_phone)
+        self.transport.request.reset_mock()
+        with self.assertRaises(ProviderError) as caught:
+            self.provider.login(PHONE, "1234")
+        self.assertEqual(caught.exception.code, "sms_required")
+        self.transport.request.assert_not_called()
+
     def test_business_error_does_not_record_sent_sms(self):
         self.transport.request.return_value = response({"code": 400, "message": "测试拒绝"})
         with self.assertRaises(ProviderError):
@@ -98,13 +181,14 @@ class StarbucksClientTests(unittest.TestCase):
         self.assertIsNone(self.provider.sent_phone)
 
     def test_http_469_identifies_each_step_after_sms(self):
-        self.send()
         successful = [
             response({"code": 200, "data": {"token": "TEST-ONLY-CODE"}}),
             response({"code": 200, "data": {"access_token": "TEST-ONLY-ACCESS"}}),
         ]
         for index, step in enumerate(("提交短信验证码", "换取登录令牌", "读取账号资料")):
             with self.subTest(step=step):
+                self.transport.request.side_effect = None
+                self.send()
                 self.transport.request.side_effect = successful[:index] + [response({}, status=469)]
                 with self.assertRaises(ProviderError) as caught:
                     self.provider.login(PHONE, "1234")

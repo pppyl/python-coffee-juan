@@ -44,6 +44,8 @@ class StarbucksAppHttpProvider:
         self._user = None
         self.sent_phone = None
         self.sms_at = 0
+        self._authorization_code = None
+        self._pending_access_token = None
         self._configuration_error = None
         try:
             # Offline framing also checks the locally retained client material.
@@ -65,6 +67,25 @@ class StarbucksAppHttpProvider:
         self.access_token = None
         self.profile = None
         self._user = None
+
+    def _clear_login_progress(self):
+        self._authorization_code = None
+        self._pending_access_token = None
+
+    def _login_request(self, path, payload, **options):
+        try:
+            response = self._request(path, payload, **options)
+            if path != ACCOUNT_PATH:
+                unwrap_bff(response)
+            return response
+        except ProviderError as error:
+            action = _REQUEST_ACTIONS[path]
+            message = error.message if error.message.startswith(action) else f"{action}失败：{error.message}"
+            details = dict(error.details, step=action)
+            if error.code == "starbucks_auth_required":
+                self._clear_login_progress()
+                self.sent_phone = None
+            raise ProviderError(message, error.status, error.code, **details) from None
 
     def _request(self, path, payload, *, form=False, authenticated=False, extra_headers=None):
         if self._configuration_error:
@@ -106,6 +127,9 @@ class StarbucksAppHttpProvider:
     def send_sms(self, phone):
         if self.authenticated():
             raise ProviderError("请先退出当前网页登录，再切换账号。", 409, "already_authenticated")
+        self._clear_login_progress()
+        self.sent_phone = None
+        self.sms_at = 0
         # Field order follows the recovered DTO; null fields are omitted by Gson.
         payload = {"device": build_device_entity(self.installation_id, context=self.identity_context),
                    "phoneNumber": phone, "template": SMS_TEMPLATE, "token": ""}
@@ -119,25 +143,30 @@ class StarbucksAppHttpProvider:
         if not 4 <= len(code) <= 8 or not code.isascii() or not code.isdigit():
             raise ProviderError("请输入短信中的 4 至 8 位数字验证码。", 400, "invalid_pin_length")
         self._clear_auth()
-        payload = {"cellPhone": phone, "pin": code,
-                   "device": build_device_entity(self.installation_id, context=self.identity_context)}
-        login_data = unwrap_bff(self._request(LOGIN_PATH, payload, form=True,
-                                             extra_headers={"loginType": PIN_LOGIN_TYPE}))
-        login_token = login_data.get("token") if isinstance(login_data, Mapping) else None
-        if not isinstance(login_token, str) or not login_token.strip():
-            raise ProviderError("官方登录流程尚未返回授权码。", 409, "login_challenge_required")
-        token_data = unwrap_bff(self._request(TOKEN_PATH, {"code": login_token,
-                                                           "grant_type": GATEWAY_GRANT_TYPE},
-                                             extra_headers={"x-msr-version": GATEWAY_MSR_VERSION}))
-        access_token = token_data.get("access_token") if isinstance(token_data, Mapping) else None
-        if not isinstance(access_token, str) or not access_token.strip():
-            raise ProviderError("官方接口尚未返回登录令牌。", 409, "access_token_missing")
-        self.access_token = access_token
+        if self._pending_access_token is None:
+            if self._authorization_code is None:
+                payload = {"cellPhone": phone, "pin": code,
+                           "device": build_device_entity(self.installation_id, context=self.identity_context)}
+                login_data = self._login_request(LOGIN_PATH, payload, form=True,
+                                                extra_headers={"loginType": PIN_LOGIN_TYPE}).get("data")
+                login_token = login_data.get("token") if isinstance(login_data, Mapping) else None
+                if not isinstance(login_token, str) or not login_token.strip():
+                    raise ProviderError("官方登录流程尚未返回授权码。", 409, "login_challenge_required")
+                self._authorization_code = login_token
+            token_data = self._login_request(TOKEN_PATH, {"code": self._authorization_code,
+                                                        "grant_type": GATEWAY_GRANT_TYPE},
+                                             extra_headers={"x-msr-version": GATEWAY_MSR_VERSION}).get("data")
+            access_token = token_data.get("access_token") if isinstance(token_data, Mapping) else None
+            if not isinstance(access_token, str) or not access_token.strip():
+                raise ProviderError("官方接口尚未返回登录令牌。", 409, "access_token_missing")
+            self._pending_access_token = access_token
+            self._authorization_code = None
+        self.access_token = self._pending_access_token
         try:
             # This endpoint's BffResponse.code is a string. The native service
             # confirms the protected Customer only when data.extra is present.
-            result = self._request(ACCOUNT_PATH, user_detail_body(),
-                                   extra_headers={"Accept": "application/vnd.api+json"})
+            result = self._login_request(ACCOUNT_PATH, user_detail_body(),
+                                         extra_headers={"Accept": "application/vnd.api+json"})
             profile = result.get("data")
             if not isinstance(profile, Mapping) or profile.get("extra") is None:
                 raise ProviderError("官方接口尚未确认账号资料。", 409, "account_probe_failed")
@@ -145,12 +174,14 @@ class StarbucksAppHttpProvider:
             name = profile.get("nickName") or profile.get("userName")
             self._user = {"name": name if isinstance(name, str) else "我的星巴克账号"}
             self.sent_phone = None
+            self._clear_login_progress()
         except Exception:
             self._clear_auth()
             raise
 
     def logout(self):
         self._clear_auth()
+        self._clear_login_progress()
         self.sent_phone = None
         self.http.cookies.clear()
 

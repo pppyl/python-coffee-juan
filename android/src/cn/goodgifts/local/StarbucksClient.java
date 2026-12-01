@@ -30,6 +30,7 @@ class StarbucksClient {
     final RiskTokenProvider riskTokens;
     final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
     String token, name = "我的星巴克账号", sentPhone;
+    private String authorizationCode, pendingAccessToken;
     boolean confirmed;
     long smsAt;
 
@@ -43,8 +44,15 @@ class StarbucksClient {
         confirmed = false;
     }
 
+    private void clearLoginProgress() {
+        authorizationCode = null;
+        pendingAccessToken = null;
+    }
+
     void logout() {
         clearAuth();
+        clearLoginProgress();
+        sentPhone = null;
         cookies.getCookieStore().removeAll();
     }
 
@@ -191,7 +199,20 @@ class StarbucksClient {
         return response.opt("data");
     }
 
+    private JSONObject loginRequest(String path, JSONObject payload, boolean form, Map<String, String> extra) throws Exception {
+        try {
+            JSONObject response = request(path, payload, form, extra);
+            if (!ACCOUNT.equals(path)) unwrap(response);
+            return response;
+        } catch (ApiException error) {
+            String action = requestAction(path);
+            String message = error.getMessage().startsWith(action) ? error.getMessage() : action + "失败：" + error.getMessage();
+            throw new ApiException(message, error.code, action);
+        }
+    }
+
     synchronized void sendSms(String phone) throws Exception {
+        clearLoginProgress(); sentPhone = null; smsAt = 0;
         unwrap(request(SMS, Protocol.object("device", device(), "phoneNumber", phone, "template", "create-cn", "token", ""), false, null));
         sentPhone = phone; smsAt = SystemClock.elapsedRealtime();
     }
@@ -199,25 +220,36 @@ class StarbucksClient {
     synchronized void login(String phone, String pin) throws Exception {
         if (!phone.equals(sentPhone) || SystemClock.elapsedRealtime() - smsAt > 600000) throw new ApiException("请先为当前号码获取验证码", "sms_required");
         validateSmsCode(pin);
-        // The SMS request and code submission are part of the same session.
         clearAuth();
-        Map<String, String> extra = new LinkedHashMap<>(); extra.put("loginType", "PIN_CODE");
-        Object login = unwrap(request(LOGIN, Protocol.object("cellPhone", phone, "pin", pin, "device", device()), true, extra));
-        String code = login instanceof JSONObject ? ((JSONObject) login).optString("token", "") : "";
-        if (code.trim().isEmpty()) throw new ApiException("官方未返回授权码，请按提示完成验证", "login_challenge_required");
-        extra.clear(); extra.put("x-msr-version", "2");
-        Object result = unwrap(request(TOKEN, Protocol.object("code", code, "grant_type", "authorization_code"), false, extra));
-        String access = result instanceof JSONObject ? ((JSONObject) result).optString("access_token", "") : "";
-        if (access.trim().isEmpty()) throw new ApiException("官方未返回登录令牌", "access_token_missing");
-        token = access;
+        Map<String, String> extra = new LinkedHashMap<>();
+        if (pendingAccessToken == null) {
+            if (authorizationCode == null) {
+                extra.put("loginType", "PIN_CODE");
+                JSONObject login = loginRequest(LOGIN, Protocol.object("cellPhone", phone, "pin", pin, "device", device()), true, extra).optJSONObject("data");
+                String code = login == null ? "" : login.optString("token", "");
+                if (code.trim().isEmpty()) throw new ApiException("官方未返回授权码，请按提示完成验证", "login_challenge_required");
+                authorizationCode = code;
+            }
+            extra.clear(); extra.put("x-msr-version", "2");
+            JSONObject result = loginRequest(TOKEN, Protocol.object("code", authorizationCode, "grant_type", "authorization_code"), false, extra).optJSONObject("data");
+            String access = result == null ? "" : result.optString("access_token", "");
+            if (access.trim().isEmpty()) throw new ApiException("官方未返回登录令牌", "access_token_missing");
+            pendingAccessToken = access;
+            authorizationCode = null;
+        }
+        token = pendingAccessToken;
         try {
             extra.clear(); extra.put("Accept", "application/vnd.api+json");
-            JSONObject profile = request(ACCOUNT, Protocol.object("adCode", ""), false, extra).optJSONObject("data");
+            JSONObject profile = loginRequest(ACCOUNT, Protocol.object("adCode", ""), false, extra).optJSONObject("data");
             if (profile == null || profile.isNull("extra")) throw new ApiException("官方尚未确认账号资料", "account_probe_failed");
             name = profile.optString("nickName", profile.optString("userName", "我的星巴克账号"));
             if (name.isEmpty()) name = "我的星巴克账号";
-            confirmed = true; sentPhone = null;
-        } catch (Exception error) { logout(); throw error; }
+            confirmed = true; sentPhone = null; clearLoginProgress();
+        } catch (Exception error) {
+            clearAuth();
+            if (error instanceof ApiException && "starbucks_auth_required".equals(((ApiException) error).code)) logout();
+            throw error;
+        }
     }
 
     static void validateSmsCode(String code) throws ApiException {
@@ -287,6 +319,7 @@ class StarbucksClient {
 }
 
 class ApiException extends Exception {
-    final String code;
-    ApiException(String message, String code) { super(message); this.code = code; }
+    final String code, step;
+    ApiException(String message, String code) { this(message, code, ""); }
+    ApiException(String message, String code, String step) { super(message); this.code = code; this.step = step; }
 }
