@@ -49,14 +49,25 @@ public final class SelfTestInstrumentation extends Instrumentation {
         check(p.decrypt(p.encrypt(plain, "transport", false)).equals(plain), "transport roundtrip");
         String login = Base64.getEncoder().encodeToString(p.encrypt(plain, "login", true).getBytes(StandardCharsets.UTF_8));
         check(login.equals("YldmemFSbnJJTGZUbnZUZFB6UHdSaFhaTVczTjlXSnBsOGJvLzh5QktVd2VKaDdLR3hjUENjU0ZlVjRmVnF6ego="), "Android login Base64 exact LF");
-        String signature = p.signature(StarbucksClient.SMS, plain, nonce).split(",sign=", 2)[1];
+        String signature = p.signature(StarbucksClient.SMS, plain, nonce, 1).split(",sign=", 2)[1];
         check(StarbucksClient.hash(signature).equals("c867ba5717ed470bc297e5cfb99c650a56f0816b54d7b22f72a7602a844928de"), "RSA independent oracle");
+        JSONObject signatureFixtures;
+        try (java.io.InputStream input = context.getAssets().open("signature-v2-vectors.json")) {
+            signatureFixtures = new JSONObject(new String(Protocol.read(input), StandardCharsets.UTF_8));
+        }
+        JSONArray signatureVectors = signatureFixtures.getJSONArray("vectors");
+        for (int i = 0; i < signatureVectors.length(); i++) {
+            JSONObject vector = signatureVectors.getJSONObject(i);
+            check(p.signature(vector.getString("path"), vector.getString("body"), vector.getString("nonce"), 2)
+                .equals(vector.getString("header")), "Official v2 signature vector " + vector.getString("id"));
+        }
         String riskFixture = new String(new char[88]).replace('\0', 'A');
         check(ShumeiWebTokenProvider.validToken("B" + riskFixture) && !ShumeiWebTokenProvider.validToken("D" + riskFixture), "risk token envelope validation");
         check(Protocol.json(Protocol.object("x", JSONObject.NULL, "y", new JSONArray().put(JSONObject.NULL).put("<&='\u2028")))
             .equals("{\"y\":[null,\"\\u003c\\u0026\\u003d\\u0027\\u2028\"]}"), "Gson null and HTML escaping");
         Protocol.Frame loginFrame = p.frame(StarbucksClient.LOGIN, new JSONObject(plain), true);
         check(!loginFrame.encrypted && loginFrame.body.contains("%0A"), "legacy form bypass");
+        check(loginFrame.headers.get("x-signature").matches("version=2,channel=[^,]+,nonce=[0-9]+,sign=.+"), "v2 framing uses a millisecond nonce");
         FlowClient flow = new FlowClient(p); flow.sendSms("13900000000"); flow.login("13900000000", "1234");
         check(flow.authenticated() && flow.calls.equals(Arrays.asList(StarbucksClient.SMS, StarbucksClient.LOGIN, StarbucksClient.TOKEN, StarbucksClient.ACCOUNT)), "four step real contract with fake transport");
         FlowClient sixDigitFlow = new FlowClient(p);

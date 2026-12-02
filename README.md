@@ -1,6 +1,8 @@
 # 星巴克好礼券本地服务
 
-当前登录排查进度、新电脑准备和后续验证步骤见 [HANDOFF.md](HANDOFF.md)。`1.0.7-rc.1` 已增加失败步骤提示，首次提交出现 `CRM_ADAPTER:Wrong captcha.` 的原因仍待运行时确认。
+当前签名对齐、登录排查进度及新电脑准备见 [HANDOFF.md](HANDOFF.md)。Python 与 Android 已补齐官方 10.32.0 的 v2 请求签名，15 组官方原生离线签名逐字节一致；此前 `CRM_ADAPTER:Wrong captcha.` 的原因尚未确认，签名对齐不代表已验证该故障的根因。
+
+[下载 Android 1.0.8-v2 签名对齐版](https://github.com/pppyl/python-coffee-juan/releases/tag/v1.0.8-v2)。正式 APK 使用原发布签名，可覆盖同签名的旧版本；无需卸载现有应用。
 
 安卓安装包支持 Android 10+。手机直接请求官方接口，多账号登录加密保存在本机，不依赖本电脑服务。手机端每张券分别保存为带券名的 PNG 到系统相册，不生成 ZIP；界面已移除大图和宣传区。详见 `android/README.md`。安装包和私有构建材料不包含在源码提交中。
 
@@ -15,6 +17,8 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
+Windows 可先用 `python -m venv .venv` 创建独立环境，再用 `.venv\Scripts\python.exe -m pip install -r requirements.txt` 安装依赖。之后双击 `start-local.cmd` 在后台启动并打开网页，双击 `stop-local.cmd` 停止；详细说明见 `LOCAL-SETUP.txt`。
+
 仓库已提供 `protocol/client.private.json`，包含客户端通用的传输加密、登录加密和请求签名参数。程序默认优先读取该文件，也可通过 `STARBUCKS_CLIENT_CONFIG` 指定其他配置。仓库配置缺失时，回退读取操作系统本地数据目录 `GoodGifts/private/starbucks-local/protocol/client.private.json`。配置结构参考 `protocol/client.example.json`。账号登录令牌由登录流程取得，安装标识自动保存到被忽略的 `runtime/installation-id`。
 
 页面中逐个输入手机号、获取并填写短信中收到的验证码添加账号，再点击“一键获取全部账号”。也可以单独获取、退出某个账号。复制和下载支持 8/10/15/20/30 元及全部分类；复制包含券名、脱敏账号和原始二维码内容，下载图片带券名（多张自动打包 ZIP）。已登录的浏览器刷新页面后可继续使用；服务重启或会话过期后需重新登录。
@@ -24,12 +28,14 @@ python app.py
 ## 实现
 
 - `starbucks_client.py`：短信、验证码校验、token 交换、账号确认和好礼券分页请求。
-- `app_crypto.py`、`app_identity.py`：客户端请求签名、加解密和请求模型。使用客户端已有的 v1 签名分支；当前官方接口已实测接受。
+- `app_crypto.py`、`app_identity.py`：客户端请求签名、加解密和请求模型。配置包含有效 `signature_v2_suffix_b64` 时默认使用 v2：毫秒时间戳 nonce、原生编码的签名串追加 48 字节配置数据，再进行 SHA256/RSA PKCS#1 v1.5 签名。缺少该字段的旧配置继续使用 v1；字段损坏会明确报错。
 - `coupon_protocol.py`：读取 `couponEntity` 和 `couponStyle.qrcode.content`；二维码使用官方原始券码，不使用券 ID 或券面图片代替。
 - `app.py`：浏览器独立会话、CSRF、短信冷却和登录限频、券码缓存与 PNG 接口。仅监听本机回环地址。
 - `templates/`、`static/`：登录与好礼券页面。
 
 当前官方 App 协议与运行时分析基线统一为 Android 10.32.0（versionCode 8838）；请求身份版本、加密签名版本和真机对照不得混用其他版本。基线 APK 摘要与签名证书记录在 `protocol/official-app-baseline.json`，离线测试会校验源码版本与该记录一致。
+
+`protocol/signature-v2-vectors.json` 保存从官方 App 原生签名器取得的 15 组不可用于真实登录的合成样本，覆盖 JSON、表单、查询参数、中文、emoji、Java 字符串中的 NUL 和 Unicode 分隔符。Python 和 Android 的纯 Java 签名器均可离线验证，不依赖手机或 Frida。请求 AES 加密及先签名再传输加密的顺序保持原协议。
 
 Android 包通过 10.32.0 页面实际加载的 `fp.min.js` 生成 `Sm-Token`，在用户触发登录流程后启动隔离 WebView。脚本哈希、公开初始化参数和最小同源页面的 HTTP 200 控制组记录在 `protocol/shumei-js-baseline.json`。设备画像接口和真机动态出值已验证，完整短信登录与令牌交换仍需实测。
 

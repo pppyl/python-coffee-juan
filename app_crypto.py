@@ -1,8 +1,8 @@
 """Offline implementation of the shipped Android HTTP protocol.
 
-Evidence: vk.l (ApiUtil), vk.e (AES256), vk.h1 (SafetyUtil), and the
-unpacked BffSignInterceptor/HttpEncryptInterceptor. Signing version 1 is the
-application's explicit Java fallback; native white-box version 2 is not faked.
+Evidence: wk.l (ApiUtil), wk.e (AES256), wk.h1 (SafetyUtil), and the
+unpacked BffSignInterceptor/HttpEncryptInterceptor. Version 2 is reproduced
+from native signing samples; version 1 remains the application's fallback.
 Client constants are loaded from the repository configuration or an explicit override.
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import secrets
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
@@ -57,6 +58,7 @@ def is_ready() -> bool:
         for prefix in ("transport", "login"):
             if len(config[prefix + "_key"].encode("utf-8")) != 32 or len(config[prefix + "_iv"].encode("utf-8")) != 16:
                 return False
+        select_signature_version()
         return _signing_key().key_size == 2048
     except (RuntimeError, ValueError, TypeError):
         return False
@@ -99,7 +101,7 @@ def _decrypt(ciphertext: bytes, key: str, iv: str) -> str:
 
 
 def encrypt_text(plaintext: str) -> str:
-    """vk.h1.c: transport AES-CBC, standard Base64 without line wrapping."""
+    """wk.h1.c: transport AES-CBC, standard Base64 without line wrapping."""
     config = _config()
     return base64.b64encode(_encrypt(plaintext, config["transport_key"], config["transport_iv"])).decode("ascii")
 
@@ -110,7 +112,7 @@ def decrypt_text(ciphertext: str) -> str:
 
 
 def encrypt_login_form(payload: Any) -> str:
-    """vk.e.h: legacy login AES, Android Base64.DEFAULT (76 columns + LF)."""
+    """wk.e.h: login AES, Android Base64.DEFAULT (76 columns + LF)."""
     text = payload.decode("utf-8") if isinstance(payload, bytes) else payload if isinstance(payload, str) else compact_json(payload)
     if not text:
         raise ValueError("Login plaintext must not be empty")
@@ -134,7 +136,7 @@ def _query_items(query: str) -> list[tuple[str, str | None]]:
 
 
 def canonical_query(path: str) -> str:
-    """vk.l.Q + O: sort unique decoded names and retain their last value."""
+    """wk.l.Q + O: sort unique decoded names and retain their last value."""
     values = dict(_query_items(urlsplit(path).query))
     names = sorted(values, key=lambda item: item.encode("utf-16-be", errors="surrogatepass"))
     return "&".join(name + "=" + ("null" if values[name] is None else values[name]) for name in names)
@@ -142,8 +144,8 @@ def canonical_query(path: str) -> str:
 
 def signature_message(path: str, body: bytes | str, *, version: str = "10.32.0",
                       nonce: str, signature_version: int = 1) -> str:
-    if signature_version != 1:
-        raise ValueError("Only the verified Java fallback signature version 1 is available")
+    if type(signature_version) is not int or signature_version not in (1, 2):
+        raise ValueError("Signature version must be 1 or 2")
     config = _config()
     channel = config["channel_prefix"] + "".join(part.zfill(2) if len(part) == 1 else part for part in version.split("."))
     text = body.decode("utf-8") if isinstance(body, bytes) else body
@@ -157,17 +159,56 @@ def _signing_key():
     return serialization.load_der_private_key(der, password=None)
 
 
+def _signature_v2_suffix() -> bytes | None:
+    encoded = _config().get("signature_v2_suffix_b64")
+    if encoded is None or encoded == "":
+        return None
+    if not isinstance(encoded, str):
+        raise ValueError("Version 2 signing suffix must be a Base64 string")
+    try:
+        suffix = base64.b64decode(encoded, validate=True)
+    except ValueError as error:
+        raise ValueError("Version 2 signing suffix is not valid Base64") from error
+    if len(suffix) != 48:
+        raise ValueError("Version 2 signing suffix must contain 48 bytes for the pinned app version")
+    return suffix
+
+
+def select_signature_version(requested: int | None = None) -> int:
+    """Prefer the verified v2 material; retain v1 for older configurations."""
+    if requested is not None and (type(requested) is not int or requested not in (1, 2)):
+        raise ValueError("Signature version must be 1 or 2")
+    if requested == 1:
+        return 1
+    suffix = _signature_v2_suffix()
+    if requested == 2 and suffix is None:
+        raise ValueError("Version 2 signing requires signature_v2_suffix_b64")
+    return 2 if suffix is not None else 1
+
+
 def sign_request(path: str, body: bytes | str, *, version: str = "10.32.0",
-                 nonce: str | None = None, signature_version: int = 1) -> str:
-    """vk.l.J/I: RSA PKCS#1 v1.5 with SHA-256, source version 1 header."""
+                 nonce: str | None = None, signature_version: int | None = None) -> str:
+    """wk.l.L/J: native-equivalent v2 or explicit Java-fallback v1 signing."""
+    signature_version = select_signature_version(signature_version)
     if nonce is None:
-        nonce = "".join(secrets.choice(_NONCE_ALPHABET) for _ in range(32))
-    if len(nonce) != 32 or any(char not in _NONCE_ALPHABET for char in nonce):
+        nonce = (str(time.time_ns() // 1_000_000) if signature_version == 2 else
+                 "".join(secrets.choice(_NONCE_ALPHABET) for _ in range(32)))
+    if not isinstance(nonce, str):
+        raise ValueError("Signature nonce must be a string")
+    if signature_version == 1 and (len(nonce) != 32 or any(char not in _NONCE_ALPHABET for char in nonce)):
         raise ValueError("Version 1 nonce must contain 32 source-alphabet characters")
+    if signature_version == 2 and (not nonce.isascii() or not nonce.isdigit() or
+                                    len(nonce) > 19 or int(nonce) > 2**63 - 1 or str(int(nonce)) != nonce):
+        raise ValueError("Version 2 nonce must be a nonnegative Java long timestamp in milliseconds")
     message = signature_message(path, body, version=version, nonce=nonce, signature_version=signature_version)
-    signature = _signing_key().sign(message.encode("utf-8"), rsa_padding.PKCS1v15(), hashes.SHA256())
+    data = message.encode("utf-8")
+    if signature_version == 2:
+        # Observed Android 16 JNI bytes: supplementary characters use UTF-8;
+        # Java U+0000 uses C0 80. A Java-created String verified both cases.
+        data = data.replace(b"\x00", b"\xc0\x80") + _signature_v2_suffix()
+    signature = _signing_key().sign(data, rsa_padding.PKCS1v15(), hashes.SHA256())
     channel = message.split(_config()["signature_delimiter"], 2)[1]
-    return "version=1,channel=" + channel + ",nonce=" + nonce + ",sign=" + base64.b64encode(signature).decode("ascii")
+    return f"version={signature_version},channel=" + channel + ",nonce=" + nonce + ",sign=" + base64.b64encode(signature).decode("ascii")
 
 
 def _form_bytes(values: Mapping) -> bytes:
@@ -177,7 +218,8 @@ def _form_bytes(values: Mapping) -> bytes:
 
 def build_request(method: str, path: str, payload: Any = None, version: str = "10.32.0", form: bool = False,
                   *, encrypt: bool = True, response_encrypted: bool = True,
-                  nonce: str | None = None, sign_before_encrypt: bool = True) -> tuple[bytes, dict[str, str]]:
+                  nonce: str | None = None, sign_before_encrypt: bool = True,
+                  signature_version: int | None = None) -> tuple[bytes, dict[str, str]]:
     """Return exact wire bytes and protocol headers, without doing I/O.
 
     For POST, bytes are the body. For GET, bytes are the complete query string
@@ -233,7 +275,8 @@ def build_request(method: str, path: str, payload: Any = None, version: str = "1
             headers["x-data-track"] = "2" if response_encrypted else "3"
         sign_path = path
         sign_body = original_body if sign_before_encrypt else wire
-    headers["x-signature"] = sign_request(sign_path, sign_body, version=version, nonce=nonce)
+    headers["x-signature"] = sign_request(sign_path, sign_body, version=version, nonce=nonce,
+                                           signature_version=signature_version)
     return wire, headers
 
 

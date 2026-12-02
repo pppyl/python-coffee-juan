@@ -8,8 +8,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.PrivateKey;
-import java.security.SecureRandom;
-import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
 import java.util.Iterator;
@@ -21,10 +19,9 @@ import javax.crypto.spec.SecretKeySpec;
 
 final class Protocol {
     static final String VERSION = "10.32.0";
-    private static final String ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._~";
     final JSONObject config;
     final PrivateKey signingKey;
-    private final SecureRandom random = new SecureRandom();
+    private final ProtocolSigner signer;
 
     Protocol(Context context) throws Exception {
         try (InputStream input = context.getAssets().open("client.private.json")) {
@@ -32,6 +29,12 @@ final class Protocol {
         }
         signingKey = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(
             Base64.getDecoder().decode(config.getString("signing_private_key_b64"))));
+        Object suffix = config.opt("signature_v2_suffix_b64");
+        if (suffix != null && suffix != JSONObject.NULL && !(suffix instanceof String)) {
+            throw new IllegalArgumentException("客户端 v2 签名配置必须为 Base64 字符串");
+        }
+        signer = new ProtocolSigner(signingKey, config.getString("channel_prefix"), config.getString("signature_delimiter"),
+            ProtocolSigner.decodeSuffix(suffix == null || suffix == JSONObject.NULL ? null : (String) suffix));
     }
 
     static byte[] read(InputStream input) throws Exception {
@@ -103,23 +106,18 @@ final class Protocol {
     }
 
     String signature(String path, String body, String nonce) throws Exception {
-        StringBuilder versionChannel = new StringBuilder();
-        for (String part : VERSION.split("\\.")) versionChannel.append(part.length() == 1 ? "0" + part : part);
-        String channel = config.getString("channel_prefix") + versionChannel;
-        String delimiter = config.getString("signature_delimiter");
-        String message = "1" + delimiter + channel + delimiter + nonce + delimiter + path + delimiter + delimiter + body;
-        Signature signature = Signature.getInstance("SHA256withRSA");
-        signature.initSign(signingKey); signature.update(message.getBytes(StandardCharsets.UTF_8));
-        return "version=1,channel=" + channel + ",nonce=" + nonce + ",sign=" + Base64.getEncoder().encodeToString(signature.sign());
+        return signature(path, body, nonce, 0);
+    }
+
+    String signature(String path, String body, String nonce, int signatureVersion) throws Exception {
+        return signer.sign(path, body, nonce, VERSION, signatureVersion);
     }
 
     Frame frame(String path, JSONObject payload, boolean form) throws Exception {
-        StringBuilder nonce = new StringBuilder();
-        for (int i = 0; i < 32; i++) nonce.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
         String plain = json(payload);
         if (form) plain = "body=" + java.net.URLEncoder.encode(encrypt(plain, "login", true), "UTF-8").replace("+", "%20");
         Frame frame = new Frame(); frame.encrypted = !form;
-        frame.headers.put("x-signature", signature(path, plain, nonce.toString()));
+        frame.headers.put("x-signature", signature(path, plain, null));
         if (form) {
             frame.headers.put("Content-Type", "application/x-www-form-urlencoded"); frame.body = plain;
         } else {

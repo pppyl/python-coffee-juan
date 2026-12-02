@@ -84,6 +84,8 @@ config = json.loads(client_config_path().read_text(encoding="utf-8"))
 key = serialization.load_der_private_key(base64.b64decode(config["signing_private_key_b64"].replace("\\n", "")), password=None)
 config["signing_private_key_b64"] = base64.b64encode(key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())).decode()
 (ASSETS / "client.private.json").write_text(json.dumps(config), encoding="utf-8")
+if TESTING:
+    (ASSETS / "signature-v2-vectors.json").write_bytes((ROOT / "protocol/signature-v2-vectors.json").read_bytes())
 (ASSETS / "third-party.txt").write_text("QR generator: Project Nayuki, MIT License.\nhttps://github.com/nayuki/QR-Code-generator\n\n" + (ANDROID / "vendor/io/nayuki/qrcodegen/QrCode.java").read_text(encoding="utf-8").split("package io.nayuki")[0] + "\nFingerprint runtime: private, version-pinned build input; not included in the source distribution.\n", encoding="utf-8")
 
 manifest = (ANDROID / "AndroidManifest.xml").read_text(encoding="utf-8")

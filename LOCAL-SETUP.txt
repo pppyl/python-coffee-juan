@@ -1,0 +1,27 @@
+Windows 本地运行说明
+
+首次安装（在项目目录执行）：
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+访问地址：http://127.0.0.1:5700/
+启动：双击 start-local.cmd，服务在后台运行并打开浏览器。
+停止：双击 stop-local.cmd。
+电脑重启后需要重新启动服务，没有设置开机自启。
+
+Python 依赖安装在项目内的 .venv，应用使用 Flask + Waitress，仅监听本机。
+日志：runtime/service.stdout.log 和 runtime/service.stderr.log。
+查看状态：powershell -NoProfile -ExecutionPolicy Bypass -File .\local-service.ps1 -Action Status
+
+程序自动读取 protocol/client.private.json，也可用 STARBUCKS_CLIENT_CONFIG 指定其他配置。
+配置包含有效 signature_v2_suffix_b64 时默认使用 v2，旧配置没有该字段时继续使用 v1。
+更换配置后先停止再启动服务。协议配置用于请求加密和签名，不是账号 token。
+
+验证：
+.venv\Scripts\python.exe -m unittest discover -s tests
+.venv\Scripts\python.exe android/verify_signatures.py --jdk <JDK目录>
+
+Android 安装包从 GitHub Releases 下载：
+https://github.com/pppyl/python-coffee-juan/releases/tag/v1.0.8-v2
+覆盖升级需要与旧包相同的签名；自行构建前用 GOODGIFTS_SIGNING_DIR 指向原 android-signing 目录。
+签名材料迁移、SDK 和构建步骤见 android/README.md；当前协议验证范围见 HANDOFF.md。
