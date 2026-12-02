@@ -60,7 +60,11 @@
     $('account-editor').open = true;
     $('phone').focus();
   }
-  navButtons.forEach(button => button.addEventListener('click', () => showScreen(button.dataset.screen)));
+  let userChoseScreen = false;
+  navButtons.forEach(button => button.addEventListener('click', () => {
+    userChoseScreen = true;
+    showScreen(button.dataset.screen);
+  }));
   wide.addListener(updateLayout);
   updateLayout();
   $('wallet-add').addEventListener('click', openAccountEditor);
@@ -99,7 +103,7 @@
     $('logout-button').disabled = locked;
     $('logout-options').hidden = !state.accounts.length;
     $('refresh-coupons').disabled = !state.accounts.length || !state.ready || locked;
-    $('refresh-label').textContent = state.loading ? '正在获取…' : '刷新全部';
+    $('refresh-label').textContent = state.loading ? '正在获取…' : '一键获取全部';
     $('refresh-icon').classList.toggle('spinning', state.loading);
     document.querySelectorAll('[data-account-action]').forEach(button => { button.disabled = locked; });
     document.querySelectorAll('[data-export]').forEach(button => {
@@ -149,6 +153,7 @@
     $('provider-message').textContent = text(result.provider?.message);
     if (!receivedStatus) {
       $('account-editor').open = !result.accounts?.length;
+      if (state.ready && !result.accounts?.length && !userChoseScreen) showScreen('accounts');
       receivedStatus = true;
     }
     applyAccounts(result.accounts);
@@ -341,7 +346,7 @@
     $('coupon-loading').hidden = !state.loading;
     $('wallet-add').hidden = Boolean(state.accounts.length);
     $('empty-title').textContent = state.accounts.length ? '尚未获取好礼券' : '券包还是空的';
-    $('empty-description').textContent = state.accounts.length ? '点「刷新全部」查看已添加账号的好礼券。' : '添加账号后，即可查看这个账号的好礼券。';
+    $('empty-description').textContent = state.accounts.length ? '点「一键获取全部」查看已添加账号的好礼券。' : '添加账号后，即可查看这个账号的好礼券。';
   }
   async function refreshAccount(id) {
     if (state.loading || state.busy) return;
