@@ -63,10 +63,14 @@ node --check static/app.js
 
 `protocol/client.private.json` 已提交到仓库，仅包含客户端通用加密和签名参数。程序默认优先读取该文件，`STARBUCKS_CLIENT_CONFIG` 可覆盖其位置。机器私有构建目录在 Windows 默认为 `%LOCALAPPDATA%\GoodGifts\private\starbucks-local\`，也可用 `GOODGIFTS_PRIVATE_DIR` 指定。
 
-需通过个人安全渠道迁移的文件如下。
+Android 构建需要准备以下文件。
 
 - `shumei/fp.min.js`，固定哈希的 JS 构建输入，可用 `GOODGIFTS_SHUMEI_JS` 指定路径。
 - `android-signing/release.jks` 和 `android-signing/password`，APK 签名文件。覆盖升级已有安装需要保留同一签名。
+
+签名文件已提供 [普通 ZIP 迁移包](https://github.com/pppyl/python-coffee-juan/releases/download/v1.0.7-rc.1/AndroidSigning-20261202.zip)。解压后得到 `android-signing/`，其中同时包含 `release.jks` 和 `password`。将该目录放到上述机器构建目录下，或将 `GOODGIFTS_SIGNING_DIR` 指向该目录，即可沿用现有签名构建。
+
+签名证书 SHA-256 为 `dcce9c6841b29181990a3312077be3a3c146bf07359401f187c201f2bb8cc99c`，密钥别名为 `goodgifts`，与已发布工具 APK 一致。ZIP 的 SHA-256 为 `a0de877f9bbbcc1a63fdb4d62ab6b231dfd8f1ff7ed36f54c175029c042139d7`。
 
 这些文件受 `.gitignore` 排除，Git 克隆不会带走它们。本机已有的分析材料位于项目 `evidence/` 下，也需按需单独迁移。`evidence/login-2026-12-02/` 包含本轮 `findings.json` 与 REA 导出的 `rea-comparison.json`，两个官方 APK 分别位于 `evidence/apks-10.32.0/` 与 `evidence/apks-2026-12-02/`。
 

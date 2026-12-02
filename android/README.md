@@ -39,6 +39,6 @@ python android/build.py
 
 Windows 的 aapt2 不支持部分中文路径，因此构建中间文件放在用户临时目录下的 `goodgifts-android-*`，最终 APK 输出到本项目 `dist/`。客户端协议参数默认读取仓库中的 `protocol/client.private.json`，也可通过 `STARBUCKS_CLIENT_CONFIG` 指定文件。构建时将 RSA 编码转换为 PKCS8 后打包。
 
-APK 签名密钥默认保存在项目外的私有目录 `GoodGifts/private/starbucks-local/android-signing/`，也可通过 `GOODGIFTS_SIGNING_DIR` 指定。应保留这些私有文件以便以后升级安装，切勿随源码上传。
+APK 签名文件默认保存在项目外的 `GoodGifts/private/starbucks-local/android-signing/`，也可通过 `GOODGIFTS_SIGNING_DIR` 指定。跨电脑构建可下载 [普通 ZIP 签名迁移包](https://github.com/pppyl/python-coffee-juan/releases/download/v1.0.7-rc.1/AndroidSigning-20261202.zip)，解压后保留 `android-signing/` 下的 `release.jks` 和 `password` 两个文件。该签名与已发布的工具 APK 一致，密钥别名为 `goodgifts`。
 
 二维码库使用 Project Nayuki 的 MIT 实现，源码与许可证头位于 `vendor/`，上游提交和文件摘要记录在 `vendor/source.json`；安装包保留许可证。
