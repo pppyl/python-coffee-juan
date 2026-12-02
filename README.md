@@ -2,13 +2,13 @@
 
 完整版的手机界面包含「账号管理」和「券码管理」。首次打开且没有账号时进入登录页，已有账号时进入券包。一键获取、逐账号管理，以及单张和批量复制、保存 TXT、保存图片都在原来的流程内。
 
-1.0.9-offline 离线券包已撤下。已经覆盖安装此版的用户请保留应用数据，以免清除旧版保存的账号记录。
+Android 1.0.10 包含账号登录、账号管理、券码管理、单张和批量复制、TXT 与图片导出。安装包与 1.0.8-v2 使用同一包名和发布签名，versionCode 为 11，可覆盖安装 1.0.8-v2 和已经撤下的 1.0.9-offline。直接选择「更新」，已有账号从原来的本机加密存储读取。此前短信登录失败的线上原因仍待真机验证。[下载 Android 1.0.10](https://github.com/pppyl/python-coffee-juan/releases/tag/v1.0.10)
 
 ## 历史版本与本地服务
 
 当前签名对齐、登录排查进度及新电脑准备见 [HANDOFF.md](HANDOFF.md)。Python 与 Android 已补齐官方 10.32.0 的 v2 请求签名，15 组官方原生离线签名逐字节一致；此前 `CRM_ADAPTER:Wrong captcha.` 的原因尚未确认，签名对齐不代表已验证该故障的根因。
 
-[下载 Android 1.0.8-v2 签名对齐版](https://github.com/pppyl/python-coffee-juan/releases/tag/v1.0.8-v2)。正式 APK 使用原发布签名，可覆盖同签名的旧版本；无需卸载现有应用。
+[Android 1.0.8-v2 历史版本](https://github.com/pppyl/python-coffee-juan/releases/tag/v1.0.8-v2)。后续界面与导出改版使用 1.0.10。
 
 安卓安装包支持 Android 10+。手机直接请求官方接口，多账号登录加密保存在本机，不依赖本电脑服务。手机端每张券分别保存为带券名的 PNG 到系统相册，不生成 ZIP；界面已移除大图和宣传区。详见 `android/README.md`。安装包和私有构建材料不包含在源码提交中。
 
