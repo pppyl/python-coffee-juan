@@ -5,7 +5,6 @@ evidence/
 runtime/
 *.log
 tools/.classes/
-protocol/client.private.json
 android/build/
 android/.signing/
 submission/
@@ -18,5 +17,6 @@ submission/
 *.apk
 *.idsig
 *.private.json
+!protocol/client.private.json
 accounts.enc
 installation-id

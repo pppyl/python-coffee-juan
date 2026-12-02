@@ -3,7 +3,7 @@
 Evidence: vk.l (ApiUtil), vk.e (AES256), vk.h1 (SafetyUtil), and the
 unpacked BffSignInterceptor/HttpEncryptInterceptor. Signing version 1 is the
 application's explicit Java fallback; native white-box version 2 is not faked.
-The extracted client constants are loaded from an ignored local file.
+Client constants are loaded from the repository configuration or an explicit override.
 """
 from __future__ import annotations
 

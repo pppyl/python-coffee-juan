@@ -37,7 +37,7 @@ python android/build.py
 
 数美脚本属于私有构建输入，不随源码提交。默认从项目外的 `GoodGifts/private/starbucks-local/shumei/fp.min.js` 读取，也可用 `GOODGIFTS_SHUMEI_JS` 指定；构建会严格校验字节数和 SHA-256，避免静默混用其他版本。
 
-Windows 的 aapt2 不支持部分中文路径，因此构建中间文件放在用户临时目录下的 `goodgifts-android-*`，最终 APK 输出到本项目 `dist/`。客户端协议材料通过 `STARBUCKS_CLIENT_CONFIG` 或项目外的私有目录读取，构建时将 RSA 编码转换为 PKCS8 后打包；其中不应包含用户账号 token。
+Windows 的 aapt2 不支持部分中文路径，因此构建中间文件放在用户临时目录下的 `goodgifts-android-*`，最终 APK 输出到本项目 `dist/`。客户端协议参数默认读取仓库中的 `protocol/client.private.json`，也可通过 `STARBUCKS_CLIENT_CONFIG` 指定文件。构建时将 RSA 编码转换为 PKCS8 后打包。
 
 APK 签名密钥默认保存在项目外的私有目录 `GoodGifts/private/starbucks-local/android-signing/`，也可通过 `GOODGIFTS_SIGNING_DIR` 指定。应保留这些私有文件以便以后升级安装，切勿随源码上传。
 

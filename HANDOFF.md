@@ -51,20 +51,20 @@ Python 和 Android 客户端现在在内存中保留已经取得的授权码或�
 
 ## 新电脑准备
 
-先克隆和安装依赖。完成下方私有文件迁移后，再运行完整测试与 Android 构建。
+先克隆和安装依赖，即可使用仓库中的协议配置运行完整离线测试。Android 构建另需准备下方列出的机器私有文件。
 
 ```powershell
 git clone https://github.com/pppyl/python-coffee-juan.git
 cd python-coffee-juan
 python -m pip install -r requirements.txt
+python -m unittest discover -s tests
 node --check static/app.js
 ```
 
-完整加密向量测试和实际构建需要私有协议配置。Windows 默认私有目录为 `%LOCALAPPDATA%\GoodGifts\private\starbucks-local\`。也可用 `GOODGIFTS_PRIVATE_DIR` 指向自行迁移的目录，或用 `STARBUCKS_CLIENT_CONFIG` 单独指定配置文件。
+`protocol/client.private.json` 已提交到仓库，仅包含客户端通用加密和签名参数。程序默认优先读取该文件，`STARBUCKS_CLIENT_CONFIG` 可覆盖其位置。机器私有构建目录在 Windows 默认为 `%LOCALAPPDATA%\GoodGifts\private\starbucks-local\`，也可用 `GOODGIFTS_PRIVATE_DIR` 指定。
 
 需通过个人安全渠道迁移的文件如下。
 
-- `protocol/client.private.json`，客户端传输及签名配置。
 - `shumei/fp.min.js`，固定哈希的 JS 构建输入，可用 `GOODGIFTS_SHUMEI_JS` 指定路径。
 - `android-signing/release.jks` 和 `android-signing/password`，APK 签名文件。覆盖升级已有安装需要保留同一签名。
 

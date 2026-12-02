@@ -15,7 +15,7 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-运行前需要私有客户端协议配置，可通过 `STARBUCKS_CLIENT_CONFIG` 指定文件。结构参考 `protocol/client.example.json`，示例不包含可用密钥。默认从操作系统的本地数据目录 `GoodGifts/private/starbucks-local/protocol/client.private.json` 读取；也兼容被 Git 忽略的旧位置 `protocol/client.private.json`。该文件是传输签名/加密配置，不是账号 token，不应随源码上传。缺失时服务报告协议未就绪。安装标识自动保存到被忽略的 `runtime/installation-id`。
+仓库已提供 `protocol/client.private.json`，包含客户端通用的传输加密、登录加密和请求签名参数。程序默认优先读取该文件，也可通过 `STARBUCKS_CLIENT_CONFIG` 指定其他配置。仓库配置缺失时，回退读取操作系统本地数据目录 `GoodGifts/private/starbucks-local/protocol/client.private.json`。配置结构参考 `protocol/client.example.json`。账号登录令牌由登录流程取得，安装标识自动保存到被忽略的 `runtime/installation-id`。
 
 页面中逐个输入手机号、获取并填写短信中收到的验证码添加账号，再点击“一键获取全部账号”。也可以单独获取、退出某个账号。复制和下载支持 8/10/15/20/30 元及全部分类；复制包含券名、脱敏账号和原始二维码内容，下载图片带券名（多张自动打包 ZIP）。已登录的浏览器刷新页面后可继续使用；服务重启或会话过期后需重新登录。
 
@@ -60,7 +60,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js
 ```
 
-离线测试覆盖独立 Java 加密向量、DTO/业务成功条件、登录交换与身份确认、完整分页、券码解析、会话隔离和错误行为；不会发送短信。加密向量测试需要在本机配置私有协议材料。
+离线测试覆盖独立 Java 加密向量、DTO/业务成功条件、登录交换与身份确认、完整分页、券码解析、会话隔离和错误行为；不会发送短信。加密向量测试默认使用仓库提供的客户端协议配置。
 
 `tools/` 为开发期分析工具，不参与在线请求。设备序列号和调试地址必须显式传入，源码不绑定个人设备。调试取证、日志、截图和运行资料不包含在源码提交中。`h5_crypto.py` 和 `http_provider.py` 是早期分析/通用适配器；默认运行使用 `StarbucksAppHttpProvider`。仅在显式配置 `STARBUCKS_PROTOCOL_FILE` 时才使用通用适配器，`protocol.example.json` 本身不是完整可用的配置。
 
@@ -70,7 +70,7 @@ node --check static/app.js
 
 ## 源码提交
 
-仅提交应用源码、模板、静态资源、测试、配置示例和文档。真实手机号、验证码、券码、账号 token、设备编号、截图、日志、APK、协议密钥和 APK 签名材料均不应上传；`.gitignore` 已覆盖这些运行与构建资料。
+提交内容包括应用源码、模板、静态资源、测试、客户端通用协议配置、配置示例和文档。`protocol/client.private.json` 以明确的忽略规则例外纳入版本管理。真实手机号、验证码、券码、账号 token、设备编号、截图、日志、APK 和 APK 签名材料仍由 `.gitignore` 排除。
 
 私有文件默认保存到项目外的操作系统本地数据目录 `GoodGifts/private/starbucks-local/`，也可通过 `GOODGIFTS_PRIVATE_DIR` 指定。移动源码项目不会同时移动私有文件。
 

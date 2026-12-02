@@ -1,4 +1,4 @@
-"""Resolve local configuration without placing secrets in the source folder."""
+"""Resolve shared protocol configuration and machine-private build paths."""
 import os
 from pathlib import Path
 
@@ -21,5 +21,5 @@ def client_config_path():
     override = os.environ.get("STARBUCKS_CLIENT_CONFIG")
     if override:
         return Path(override).expanduser()
-    legacy = ROOT / "protocol/client.private.json"
-    return legacy if legacy.is_file() else private_dir() / "protocol/client.private.json"
+    repository_config = ROOT / "protocol/client.private.json"
+    return repository_config if repository_config.is_file() else private_dir() / "protocol/client.private.json"
