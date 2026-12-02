@@ -1,5 +1,15 @@
 # 星巴克好礼券本地服务
 
+## Android 1.0.9 离线券包
+
+1.0.9 可直接覆盖安装同签名的 1.0.8-v2，支持 Android 10 及以上。旧版在线读取的券码只保存在内存中，请在升级前把需要的券导出为 TXT，或复制到文本文件。升级后可在「我的券包 → 导入券码」选择该文件，也可粘贴券码，每行一个。新版只使用本机导入的券码，短信登录与在线取券入口已移除。[下载 1.0.9 离线覆盖安装包](https://github.com/pppyl/python-coffee-juan/releases/tag/v1.0.9-offline)
+
+每张券都可以直接复制、保存 TXT 或保存二维码图片。批量导出时先按账号或面额筛选，勾选目标券，再使用底部按钮。TXT 保存在「下载/好礼随行」，PNG 保存在「图片/好礼随行」。
+
+此 APK 的构建入口为 `python android/offline/build.py`。用 `GOODGIFTS_SDK` 指定 Android SDK 35，用 `GOODGIFTS_JDK` 指定 JDK 21。默认复用本机原发布签名，也可通过 `GOODGIFTS_SIGNING_DIR` 指定原签名目录。
+
+## 历史版本与本地服务
+
 当前签名对齐、登录排查进度及新电脑准备见 [HANDOFF.md](HANDOFF.md)。Python 与 Android 已补齐官方 10.32.0 的 v2 请求签名，15 组官方原生离线签名逐字节一致；此前 `CRM_ADAPTER:Wrong captcha.` 的原因尚未确认，签名对齐不代表已验证该故障的根因。
 
 [下载 Android 1.0.8-v2 签名对齐版](https://github.com/pppyl/python-coffee-juan/releases/tag/v1.0.8-v2)。正式 APK 使用原发布签名，可覆盖同签名的旧版本；无需卸载现有应用。

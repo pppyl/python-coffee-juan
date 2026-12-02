@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <title>我的券包</title>
+  <link rel="stylesheet" href="wallet.css">
+  <script src="wallet.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><h1>我的券包</h1><p id="count">本机 0 张券</p></div>
+      <button id="open-import" class="primary">导入券码</button>
+    </header>
+    <section id="import-panel" hidden aria-labelledby="import-heading">
+      <div class="section-head"><h2 id="import-heading">导入券码</h2><button class="plain" id="close-import">收起</button></div>
+      <button id="pick-file" class="file">选择 TXT 文件</button>
+      <label for="pasted">或粘贴券码，每行一个</label>
+      <textarea id="pasted" rows="4" placeholder="也可粘贴旧版导出的券名、账号和券码"></textarea>
+      <button class="primary" id="add">加入券包</button>
+    </section>
+    <section class="filters" aria-label="筛选券码" hidden>
+      <label>账号<select id="account"></select></label>
+      <label>面额<select id="amount"></select></label>
+    </section>
+    <div class="section-head list-head"><h2 id="list-title">全部券码</h2><button id="select-all" class="plain" hidden>全选</button></div>
+    <div id="coupons"></div>
+    <div id="empty">
+      <h2>券包是空的</h2>
+      <p>导入 TXT 或粘贴券码后，就能复制文本或保存二维码图片。</p>
+    </div>
+  </main>
+  <footer hidden>
+    <div class="section-head"><strong id="selected"></strong><button id="clear" class="plain">取消选择</button></div>
+    <div class="actions">
+      <button data-format="copy">复制文本</button><button data-format="txt">保存 TXT</button><button class="primary" data-format="png">保存图片</button>
+    </div>
+  </footer>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
