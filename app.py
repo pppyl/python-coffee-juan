@@ -124,6 +124,7 @@ def create_app(provider_factory=None):
                 from urllib.parse import quote
                 for key, coupon in account.coupons.items():
                     public = {k: v for k, v in coupon.items() if not k.startswith("_") and k != "qr_payload"}
+                    public["can_export"] = bool(coupon.get("qr_payload"))
                     if coupon.get("qr_payload") or coupon.get("_qr_image"):
                         public["qr_url"] = ("/api/accounts/" + quote(account.id, safe="") + "/coupons/"
                                             + quote(key, safe="") + "/qr.png?v=" + secrets.token_hex(4))

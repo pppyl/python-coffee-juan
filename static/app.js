@@ -2,6 +2,13 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const state = { accounts: [], results: new Map(), rendered: new Map(), ready: false, busy: false, loading: false, exporting: false, smsBusy: false, smsCooldowns: new Map(), csrf: '', timer: null };
+  const wide = window.matchMedia('(min-width: 780px)');
+  const navButtons = [...document.querySelectorAll('[data-screen]')];
+  const screenOffsets = { wallet: 0, accounts: 0 };
+  let currentScreen = 'wallet';
+  let receivedStatus = false;
+  let exportableAccounts = [];
+  let exportCount = 0;
   let smsPhone = '';
   const nativeCalls = new Map();
   window.receiveNativeResult = (id, serialized) => {
@@ -31,6 +38,32 @@
     target.className = `message${kind ? ` ${kind}` : ''}`;
     target.hidden = !content;
   }
+  function updateLayout() {
+    for (const button of navButtons) {
+      const id = button.dataset.screen;
+      $(id).hidden = !wide.matches && id !== currentScreen;
+      if (id === currentScreen) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    $('export-toolbar').hidden = !exportableAccounts.length || (!wide.matches && currentScreen !== 'wallet');
+  }
+  function showScreen(id) {
+    if (!wide.matches && currentScreen !== id) {
+      screenOffsets[currentScreen] = $('screens').scrollTop;
+      currentScreen = id;
+      updateLayout();
+      $('screens').scrollTop = screenOffsets[id];
+    }
+  }
+  function openAccountEditor() {
+    showScreen('accounts');
+    $('account-editor').open = true;
+    $('phone').focus();
+  }
+  navButtons.forEach(button => button.addEventListener('click', () => showScreen(button.dataset.screen)));
+  wide.addListener(updateLayout);
+  updateLayout();
+  $('wallet-add').addEventListener('click', openAccountEditor);
   async function api(path, options = {}) {
     if (window.NativeApp) return nativeApi(path, options);
     const headers = { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(state.csrf ? { 'X-CSRFToken': state.csrf } : {}) };
@@ -64,28 +97,41 @@
     $('phone').disabled = locked;
     $('code').disabled = locked;
     $('logout-button').disabled = locked;
-    $('logout-button').hidden = !state.accounts.length;
+    $('logout-options').hidden = !state.accounts.length;
     $('refresh-coupons').disabled = !state.accounts.length || !state.ready || locked;
-    $('refresh-label').textContent = state.loading ? '正在获取…' : '一键获取全部账号';
+    $('refresh-label').textContent = state.loading ? '正在获取…' : '刷新全部';
     $('refresh-icon').classList.toggle('spinning', state.loading);
     document.querySelectorAll('[data-account-action]').forEach(button => { button.disabled = locked; });
     document.querySelectorAll('[data-export]').forEach(button => {
-      button.disabled = locked || !Array.from(state.results.values()).some(result => result.ok && result.coupons.some(coupon => coupon.qr_url));
+      button.disabled = locked || (button.closest('#export-toolbar') && !exportCount);
     });
+    $('export-category').disabled = locked;
+    $('export-account').disabled = locked;
   }
   function applyAccounts(accounts) {
     state.accounts = Array.isArray(accounts) ? accounts : [];
-    const ids = new Set(state.accounts.map(account => account.id));
-    for (const id of state.results.keys()) if (!ids.has(id)) state.results.delete(id);
+    const current = new Map(state.accounts.map(account => [account.id, account]));
+    for (const [id, group] of state.results) {
+      if (!current.has(id) || (group.ok && !current.get(id).authenticated)) state.results.delete(id);
+    }
     $('account-count').textContent = state.accounts.length;
+    $('account-empty').hidden = state.accounts.length > 0;
+    if (!state.accounts.length) $('logout-options').open = false;
     $('account-list').replaceChildren(...state.accounts.map(account => {
       const row = element('div', 'account-row');
-      row.append(element('strong', '', account.phone), element('p', '', account.name));
-      row.append(element('p', account.authenticated ? '' : 'account-expired', account.authenticated ? '已登录' : '登录已失效，请重新验证此号码'));
+      const info = element('div', 'account-info');
+      info.append(element('strong', '', account.phone), element('p', account.authenticated ? '' : 'account-expired',
+        [account.name, account.authenticated ? '已登录' : '需重新登录'].filter(Boolean).join(' · ')));
+      row.append(info);
       const actions = element('div', 'account-actions');
       const fetchButton = element('button', '', account.authenticated ? '获取好礼券' : '重新登录');
       fetchButton.type = 'button'; fetchButton.dataset.accountAction = 'fetch';
-      fetchButton.addEventListener('click', () => account.authenticated ? refreshAccount(account.id) : $('phone').focus());
+      fetchButton.addEventListener('click', () => {
+        if (account.authenticated) {
+          showScreen('wallet');
+          refreshAccount(account.id);
+        } else openAccountEditor();
+      });
       const remove = element('button', 'remove-account', '退出');
       remove.type = 'button'; remove.dataset.accountAction = 'remove';
       remove.addEventListener('click', () => removeAccount(account.id));
@@ -101,6 +147,10 @@
     $('connection-pill').classList.toggle('error', !state.ready);
     $('connection-text').textContent = state.ready ? '服务已连接' : '服务待就绪';
     $('provider-message').textContent = text(result.provider?.message);
+    if (!receivedStatus) {
+      $('account-editor').open = !result.accounts?.length;
+      receivedStatus = true;
+    }
     applyAccounts(result.accounts);
   }
   function enteredPhone() {
@@ -179,13 +229,21 @@
     catch (error) { message('login-message', error.message, 'error'); }
     finally { state.busy = false; controls(); }
   });
+  function canExport(coupon) {
+    return Boolean(coupon.qr_url) && coupon.can_export !== false;
+  }
   function couponCard(coupon, accountId) {
-    const card = element('article', 'coupon-card'), top = element('div', 'coupon-card-top');
+    const card = element('article', 'coupon-card');
+    const details = element('details', ''), top = element('summary', 'coupon-summary');
+    const info = element('span', 'coupon-info');
     const status = text(coupon.status, '状态待确认'), labels = { AVAILABLE: '可用', EXPIRED: '已过期', USED: '已使用' };
     const badge = element('span', 'coupon-status', labels[status] || status);
     if (/过期|已用|不可用|失效|expired|used|unavailable/i.test(status)) badge.classList.add('unavailable');
-    top.append(badge, element('h3', 'coupon-title', text(coupon.title, '好礼券')),
-      element('p', 'coupon-date', coupon.expires_at ? `有效期至 ${coupon.expires_at}` : '有效期请查看券面规则'));
+    info.append(badge, element('span', 'coupon-title', text(coupon.title, '好礼券')));
+    if (coupon.expires_at) info.append(element('span', 'coupon-date', `有效期至 ${coupon.expires_at}`));
+    const arrow = element('span', 'chevron');
+    arrow.setAttribute('aria-hidden', 'true');
+    top.append(info, element('span', 'coupon-trigger', coupon.qr_url ? '查看券码' : '详情'), arrow);
     const bottom = element('div', 'coupon-card-bottom');
     let qrUrl = '';
     try {
@@ -194,7 +252,10 @@
     } catch { /* no QR available */ }
     if (qrUrl) {
       const qr = element('img', 'coupon-qr'), caption = element('p', 'qr-caption', '好礼券二维码');
-      qr.src = qrUrl; qr.alt = `${text(coupon.title, '好礼券')}的二维码`; qr.loading = 'eager'; qr.referrerPolicy = 'no-referrer';
+      qr.alt = `${text(coupon.title, '好礼券')}的二维码`; qr.referrerPolicy = 'no-referrer';
+      details.addEventListener('toggle', () => {
+        if (details.open && !qr.hasAttribute('src')) qr.src = qrUrl;
+      });
       qr.addEventListener('error', () => { qr.remove(); caption.className = 'coupon-no-qr'; caption.textContent = '二维码加载失败，请重新获取该账号。'; }, { once: true });
       bottom.append(qr, caption);
     } else bottom.append(element('p', 'coupon-no-qr', '此券暂未提供可展示的二维码。'));
@@ -204,30 +265,67 @@
         .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/[ \t]+/g, ' ').replace(/\n\s*\n/g, '\n').trim();
       bottom.append(element('p', 'coupon-description', description));
     }
-    if (qrUrl) {
+    details.append(top, bottom);
+    card.append(details);
+    if (qrUrl && canExport(coupon)) {
       const actions = element('div', 'coupon-actions');
-      for (const [kind, label] of [['copy', '复制券码'], ['download', '保存图片']]) {
+      for (const [kind, label] of [['copy', '复制文本'], ['txt', '导出 TXT'], ['download', '保存图片']]) {
         const button = element('button', '', label);
         button.type = 'button'; button.dataset.export = kind;
+        button.setAttribute('aria-label', `${label}：${text(coupon.title, '好礼券')}`);
         button.addEventListener('click', () => exportCoupons(kind, 'all', accountId, String(coupon.id)));
         actions.append(button);
       }
-      bottom.append(actions);
+      card.append(actions);
     }
-    card.append(top, bottom); return card;
+    return card;
+  }
+  function selectedExportAccounts() {
+    const id = $('export-account').value;
+    return id ? exportableAccounts.filter(account => account.id === id) : exportableAccounts;
+  }
+  function updateExportScope() {
+    const category = $('export-category').value;
+    const amount = category === 'all' ? null : new RegExp(`(?<![\\d.])${category}(?:\\.0+)?\\s*元(?!\\d)`);
+    exportCount = 0;
+    for (const account of selectedExportAccounts()) {
+      exportCount += state.results.get(account.id).coupons.filter(c => canExport(c) && (!amount || amount.test(c.title))).length;
+    }
+    $('export-count').textContent = `${exportCount} 张`;
+    $('export-scope').textContent = `${$('export-account').selectedOptions[0].text} · ${$('export-category').selectedOptions[0].text}`;
+    controls();
+  }
+  function updateExportAccounts() {
+    const select = $('export-account'), previousId = select.value;
+    exportableAccounts = state.accounts.filter(account => {
+      const group = state.results.get(account.id);
+      return account.authenticated && group?.ok && group.coupons.some(canExport);
+    });
+    select.replaceChildren(new Option('全部账号', ''), ...exportableAccounts.map(account => new Option(account.phone, account.id)));
+    if (exportableAccounts.some(account => account.id === previousId)) select.value = previousId;
+    if (!exportableAccounts.length) {
+      $('export-options').open = false;
+      $('export-category').value = 'all';
+      message('export-feedback', '');
+    }
+    updateExportScope();
+    updateLayout();
   }
   function renderGroups() {
     const groups = [], existing = new Set(state.accounts.map(account => account.id));
-    let total = 0;
+    let total = 0, loadedAccounts = 0;
     for (const id of state.rendered.keys()) if (!state.results.has(id) || !existing.has(id)) state.rendered.delete(id);
     for (const [id, result] of state.results) {
       if (!existing.has(id)) continue;
-      total += result.ok ? result.coupons.length : 0;
+      if (result.ok) {
+        total += result.coupons.length;
+        loadedAccounts++;
+      }
       const cached = state.rendered.get(id);
       if (cached?.result === result) { groups.push(cached.section); continue; }
       const section = element('section', 'account-group'), heading = element('div', 'account-group-heading');
       const info = element('div', ''); info.append(element('h3', '', result.account.phone), element('p', '', `${result.account.name} · ${result.ok ? result.coupons.length + ' 张好礼券' : '获取失败'}`));
-      const retry = element('button', '', '刷新此账号'); retry.type = 'button'; retry.dataset.accountAction = 'fetch'; retry.addEventListener('click', () => refreshAccount(id));
+      const retry = element('button', 'plain-button', '刷新此账号'); retry.type = 'button'; retry.dataset.accountAction = 'fetch'; retry.addEventListener('click', () => refreshAccount(id));
       heading.append(info, retry); section.append(heading);
       if (!result.ok) section.append(element('p', 'message error', result.message));
       else if (!result.coupons.length) section.append(element('p', 'account-group-empty', '此账号暂无好礼券。'));
@@ -236,38 +334,51 @@
       groups.push(section);
     }
     $('coupon-groups').replaceChildren(...groups);
-    $('coupon-count').textContent = total; $('coupon-count').hidden = !groups.length;
+    $('coupon-count').textContent = loadedAccounts || !state.accounts.length ? total : '—';
+    $('wallet-accounts').textContent = state.accounts.length ? `已获取 ${loadedAccounts} / ${state.accounts.length} 个账号` : '尚未添加账号';
+    updateExportAccounts();
     $('coupon-empty').hidden = Boolean(groups.length) || state.loading;
-    $('coupon-footnote').hidden = !total;
-    $('empty-title').textContent = state.accounts.length ? '账号已添加，好礼待查看' : '你的好礼，即将出现';
-    $('empty-description').textContent = state.accounts.length ? '点击“一键获取全部账号”，或单独获取某个账号的好礼券。' : '分别添加账号后，可一键获取全部账号的好礼券。';
+    $('coupon-loading').hidden = !state.loading;
+    $('wallet-add').hidden = Boolean(state.accounts.length);
+    $('empty-title').textContent = state.accounts.length ? '尚未获取好礼券' : '券包还是空的';
+    $('empty-description').textContent = state.accounts.length ? '点「刷新全部」查看已添加账号的好礼券。' : '添加账号后，即可查看这个账号的好礼券。';
   }
   async function refreshAccount(id) {
     if (state.loading || state.busy) return;
-    state.loading = true; controls(); message('coupon-message', '正在获取该账号…');
-    try { const result = await api(`/api/coupons?account_id=${encodeURIComponent(id)}`); state.results.set(id, { ok: true, account: result.account, coupons: result.coupons }); message('coupon-message', result.message); }
+    state.loading = true; renderGroups(); controls(); message('coupon-message', '');
+    try { const result = await api(`/api/coupons?account_id=${encodeURIComponent(id)}`); state.results.set(id, { ok: true, account: result.account, coupons: result.coupons }); }
     catch (error) { const account = state.accounts.find(item => item.id === id); if (account) state.results.set(id, { ok: false, account, coupons: [], message: error.message }); message('coupon-message', error.message, 'error'); }
     finally { state.loading = false; try { await refreshStatus(); } catch { renderGroups(); } controls(); }
   }
   $('refresh-coupons').addEventListener('click', async () => {
     if (state.loading || state.busy || !state.accounts.length) return;
-    state.loading = true; controls(); $('coupon-loading').hidden = false; $('coupon-empty').hidden = true;
-    state.results.clear(); renderGroups(); message('coupon-message', `正在获取 ${state.accounts.length} 个账号，请稍候…`);
+    state.loading = true; controls();
+    renderGroups(); message('coupon-message', '');
     try {
       const result = await api('/api/accounts/coupons');
+      state.results.clear();
       for (const accountResult of result.results) state.results.set(accountResult.account.id, accountResult);
-      applyAccounts(result.accounts); message('coupon-message', `${result.message} 共 ${result.total_coupons} 张券${result.failed ? `，${result.failed} 个账号失败，请查看各账号提示。` : '。'}`, result.failed ? 'info' : '');
+      applyAccounts(result.accounts);
+      if (result.failed) message('coupon-message', `${result.failed} 个账号获取失败，可在对应账号下重试。`, 'info');
     } catch (error) { message('coupon-message', error.message, 'error'); }
-    finally { state.loading = false; $('coupon-loading').hidden = true; renderGroups(); controls(); }
+    finally { state.loading = false; renderGroups(); controls(); }
   });
   async function exportCoupons(kind, category, accountId, couponId) {
     if (state.exporting) return;
-    const accountIds = accountId ? [accountId] : Array.from(state.results).filter(([, result]) => result.ok).map(([id]) => id);
+    const accountIds = accountId ? [accountId] : selectedExportAccounts().map(account => account.id);
     const payload = { category, account_ids: accountIds, ...(couponId ? { coupon_id: couponId } : {}) };
-    state.exporting = true; controls();
+    state.exporting = true; controls(); message('export-feedback', '正在导出…');
     try {
-      if (kind === 'copy') {
+      if (kind === 'txt' && window.NativeApp) {
+        const result = await nativeApi('/api/exports/txt', { method: 'POST', body: JSON.stringify(payload) });
+        message('export-feedback', result.message);
+      } else if (kind === 'copy' || kind === 'txt') {
         const result = await api('/api/exports/copy', { method: 'POST', body: JSON.stringify(payload) });
+        if (kind === 'txt') {
+          downloadFile(new Blob(['\uFEFF', result.text], {type: 'text/plain;charset=utf-8'}), `好礼券_${category === 'all' ? '全部' : category + '元'}_${result.count}张.txt`);
+          message('export-feedback', `已导出 ${result.count} 张券码的文本文件。`);
+          return;
+        }
         try {
           if (window.NativeApp) { if (!window.NativeApp.copy(result.text)) throw new Error('无法写入剪贴板'); }
           else await navigator.clipboard.writeText(result.text);
@@ -278,33 +389,44 @@
           const copied = document.execCommand('copy'); area.remove();
           if (!copied) throw new Error('系统拒绝写入剪贴板，请检查浏览器权限。');
         }
-        message('coupon-message', `已复制 ${result.count} 张券的名称与二维码原文。`);
+        message('export-feedback', `已复制 ${result.count} 张券的名称、账号与券码。`);
       } else {
         if (window.NativeApp) {
           const result = await nativeApi('/api/exports/download', { body: JSON.stringify(payload) });
-          message('coupon-message', result.message); return;
+          message('export-feedback', result.message); return;
         }
         const response = await fetch('/api/exports/download', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': state.csrf }, body: JSON.stringify(payload) });
         if (!response.ok) { const error = await response.json(); throw new Error(error.message || '下载失败'); }
-        const blob = await response.blob(), url = URL.createObjectURL(blob);
+        const blob = await response.blob();
         const disposition = response.headers.get('Content-Disposition') || '';
         const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
         const fallback = `好礼券_${category === 'all' ? '全部' : category + '元'}.${blob.type.includes('zip') ? 'zip' : 'png'}`;
-        const link = document.createElement('a'); link.href = url; link.download = encoded ? decodeURIComponent(encoded[1]) : fallback;
-        document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-        message('coupon-message', '已下载带券名的二维码图片，多张券将保存为 ZIP。');
+        downloadFile(blob, encoded ? decodeURIComponent(encoded[1]) : fallback);
+        message('export-feedback', blob.type.includes('zip') ? '券码图片已打包下载。' : '券码图片已下载。');
       }
-    } catch (error) { message('coupon-message', error.message, 'error'); }
+    } catch (error) { message('export-feedback', error.message, 'error'); }
     finally { state.exporting = false; controls(); }
   }
-  for (const category of ['8', '10', '15', '20', '30', 'all']) {
-    for (const kind of ['copy', 'download']) {
-      const button = element('button', '', category === 'all' ? '全部' : category + '元');
-      button.type = 'button'; button.dataset.export = kind; button.disabled = true;
-      button.setAttribute('aria-label', `${kind === 'copy' ? '复制' : '下载'}${category === 'all' ? '全部' : category + '元'}优惠券`);
-      button.addEventListener('click', () => exportCoupons(kind, category));
-      $(kind + '-categories').append(button);
-    }
+  function downloadFile(blob, name) {
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = name;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
-  refreshStatus().catch(error => { $('connection-text').textContent = '服务连接失败'; message('login-message', error.message, 'error'); });
+  for (const id of ['export-account', 'export-category']) {
+    $(id).addEventListener('change', () => {
+      message('export-feedback', '');
+      updateExportScope();
+    });
+  }
+  $('export-toolbar').querySelectorAll('[data-export]').forEach(button => {
+    button.addEventListener('click', () => exportCoupons(button.dataset.export, $('export-category').value));
+  });
+  refreshStatus().catch(error => {
+    $('connection-text').textContent = '服务连接失败';
+    $('connection-pill').classList.add('error');
+    $('wallet-accounts').textContent = '账号信息读取失败';
+    message('coupon-message', error.message, 'error');
+    message('login-message', error.message, 'error');
+  });
 })();

@@ -60,16 +60,9 @@ def run(args):
 index = (ROOT / "templates/index.html").read_text(encoding="utf-8-sig")
 index = index.replace("{{ url_for('static', filename='app.css') }}", "/app.css")
 index = index.replace("{{ url_for('static', filename='app.js') }}", "/app.js")
-index = index.replace("下载图片", "保存到相册").replace("下载", "保存")
-index = index.replace("图片带券名。", "每张图片单独保存到相册，带券名，不打包。")
 (ASSETS / "index.html").write_text(index, encoding="utf-8")
 for name in ("app.js", "app.css"):
-    content = (ROOT / "static" / name).read_text(encoding="utf-8-sig")
-    if name == "app.js":
-        content = content.replace("'下载'", "'保存'")
-    if name == "app.css":
-        content += "\n.category-buttons button,.account-actions button,.coupon-actions button{min-height:34px}.hero{display:none}\n"
-    (ASSETS / name).write_text(content, encoding="utf-8")
+    shutil.copyfile(ROOT / "static" / name, ASSETS / name)
 
 shumei_baseline = json.loads((ROOT / "protocol/shumei-js-baseline.json").read_text(encoding="utf-8"))
 shumei_source = Path(os.environ.get("GOODGIFTS_SHUMEI_JS", private_dir() / "shumei/fp.min.js"))

@@ -122,12 +122,19 @@ final class NativeBackend {
             try { JSONObject result = read(account); persist(); return result; }
             catch (Exception error) { persist(); throw error; }
         }
-        if (path.equals("/api/exports/copy") || path.equals("/api/exports/download")) {
+        if (path.equals("/api/exports/copy") || path.equals("/api/exports/txt") || path.equals("/api/exports/download")) {
             List<JSONObject> rows = selectedRows(body);
             if (path.endsWith("copy")) {
-                StringBuilder text = new StringBuilder();
-                for (JSONObject row : rows) { if (text.length() != 0) text.append("\n\n"); text.append(row.getString("title")).append("\n账号：").append(row.getString("account_phone")).append('\n').append(row.getString("qr_payload")); }
-                return ok("text", text.toString(), "count", rows.size());
+                return ok("text", CouponText.format(rows), "count", rows.size());
+            }
+            if (path.endsWith("/txt")) {
+                String name = "好礼券_" + rows.size() + "张_" + System.currentTimeMillis() + ".txt";
+                try {
+                    CouponText.save(context.getContentResolver(), name, CouponText.format(rows));
+                } catch (java.io.IOException | RuntimeException error) {
+                    throw new ApiException("文本保存失败，请检查下载目录及剩余空间。", "save_failed");
+                }
+                return ok("count", rows.size(), "message", "已保存 " + rows.size() + " 张券码到「下载/好礼随行/" + name + "」。");
             }
             int saved = 0;
             for (JSONObject row : rows) { try { CouponImages.save(context, row); saved++; } catch (Exception error) {} }
